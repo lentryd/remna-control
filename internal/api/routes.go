@@ -97,6 +97,7 @@ func RegisterRoutes(app *fiber.App, deps *Deps) {
 	a.Get("/companies/:id/accrued", h.CompanyAccrued)
 	a.Get("/companies/:id/statements", h.ListCompanyStatements)
 	a.Get("/companies/:id/statements/:sid", h.GetCompanyStatement)
+	a.Get("/companies/:id/statements/:sid/export", h.ExportCompanyStatement)
 	a.Post("/companies/:id/close-period", h.CloseCompanyPeriod)
 
 	a.Get("/api-tokens", h.ListTokens)

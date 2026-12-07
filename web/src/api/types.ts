@@ -638,6 +638,8 @@ export interface MemberSegment {
 export interface StatementLine {
     member_id: number | null
     username: string
+    // the employee's current label; statements only
+    label?: string
     tariff_name: string
     from: string
     // exclusive

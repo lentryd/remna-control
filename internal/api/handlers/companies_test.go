@@ -12,6 +12,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 
 	"remna-control/ent"
+	"remna-control/ent/membersegment"
 	appmiddleware "remna-control/internal/api/middleware"
 	"remna-control/internal/company"
 	"remna-control/internal/remnawave"
@@ -359,4 +360,34 @@ func newCompanyEnvOtherArchived(t *testing.T, db *ent.Client, tariffID int) int 
 	start := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
 	return db.Company.Create().SetName("Old").SetCustomerID(acc.ID).SetTariffID(tariffID).SetReportDay(1).SetArchived(true).
 		SetPeriodStart(start).SetPeriodEnd(start.AddDate(0, 1, 0)).SetPeriodDays(30).SaveX(t.Context()).ID
+}
+
+// A segment closed on the day it opened covers no day: it is not history.
+func TestMemberViewHidesEmptySegments(t *testing.T) {
+	e := newCompanyEnv(t)
+	e.token(t, "vpc_acme9", &e.company, "company:*")
+	e.token(t, "vpc_admin9", nil, "companies:member_override")
+
+	_, added := e.call(t, "vpc_acme9", "POST", "/company/members", `{"username":"ivanov"}`)
+	mid := itoa(int(added["id"].(float64)))
+	if code, body := e.call(t, "vpc_admin9", "PUT", "/companies/"+itoa(e.company)+"/members/"+mid+"/override", `{"price":700}`); code != http.StatusNoContent {
+		t.Fatalf("override = %d %v", code, body)
+	}
+	_, got := e.call(t, "vpc_acme9", "GET", "/company/members/"+mid, "")
+	segs := got["segments"].([]any)
+	if len(segs) != 1 {
+		t.Fatalf("segments = %v, want only the open one", segs)
+	}
+	if s := segs[0].(map[string]any); s["to"] != nil || s["price"] != 700.0 || got["price"] != 700.0 {
+		t.Errorf("segment = %v, price = %v", s, got["price"])
+	}
+
+	// removed on the day of adding: no history, but the tariff is still shown
+	gone := e.member(t, e.company, "gone", false)
+	e.db.MemberSegment.Update().Where(membersegment.MemberID(gone.ID)).SetToDate(gone.AddedAt).ExecX(t.Context())
+	e.db.CompanyMember.UpdateOne(gone).SetRemovedAt(gone.AddedAt).ExecX(t.Context())
+	_, got = e.call(t, "vpc_acme9", "GET", "/company/members/"+itoa(gone.ID), "")
+	if segs := got["segments"].([]any); len(segs) != 0 || got["tariff_id"] != float64(e.tariff) {
+		t.Errorf("segments = %v, tariff_id = %v", segs, got["tariff_id"])
+	}
 }

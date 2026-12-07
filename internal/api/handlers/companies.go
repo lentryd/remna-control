@@ -91,6 +91,7 @@ type SegmentView struct {
 type StatementLineView struct {
 	MemberID     *int      `json:"member_id"`
 	Username     string    `json:"username"`
+	Label        string    `json:"label,omitempty"` // the employee's current one
 	TariffName   string    `json:"tariff_name"`
 	From         time.Time `json:"from"`
 	To           time.Time `json:"to"` // exclusive
@@ -322,6 +323,10 @@ func (h *Handlers) memberViews(ctx context.Context, companyID int, memberID *int
 	history := map[int][]SegmentView{}
 	for _, s := range segs {
 		last[s.MemberID] = s
+		// closed on the day it opened, a segment covers no day: not history
+		if s.ToDate != nil && !s.ToDate.After(s.FromDate) {
+			continue
+		}
 		sv := SegmentView{
 			ID: s.ID, From: s.FromDate, To: s.ToDate, TariffID: s.TariffID, Price: money.ToMajor(s.Price),
 			TrafficLimitBytes: s.TrafficLimitBytes, TrafficStrategy: s.TrafficStrategy, HwidLimit: s.HwidLimit,
@@ -619,36 +624,57 @@ func (h *Handlers) ListCompanyStatements(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"statements": out})
 }
 
-// GetCompanyStatement is looked up inside the company, so another company's
-// statement is 404.
-func (h *Handlers) GetCompanyStatement(c *fiber.Ctx) error {
+// statementData loads a statement of the request's company with its lines,
+// ordered by employee, and their current labels by member id. It is looked up
+// inside the company, so another company's statement is 404.
+func (h *Handlers) statementData(c *fiber.Ctx) (*ent.CompanyStatement, []*ent.StatementLine, map[int]string, error) {
 	id, err := h.companyID(c)
 	if err != nil {
-		return err
+		return nil, nil, nil, err
 	}
 	sid, err := paramID(c, "sid")
 	if err != nil {
-		return err
+		return nil, nil, nil, err
 	}
 	ctx := c.UserContext()
 	st, err := h.DB.CompanyStatement.Query().Where(companystatement.ID(sid), companystatement.CompanyID(id)).Only(ctx)
 	if ent.IsNotFound(err) {
-		return companysvc.ErrNotFound
+		return nil, nil, nil, companysvc.ErrNotFound
 	}
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	lines, err := h.DB.StatementLine.Query().Where(statementline.StatementID(st.ID)).Order(ent.Asc(statementline.FieldUsername), ent.Asc(statementline.FieldFromDate)).All(ctx)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	members, err := h.DB.CompanyMember.Query().Where(companymember.CompanyID(id)).All(ctx)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	labels := make(map[int]string, len(members))
+	for _, m := range members {
+		labels[m.ID] = m.Label
+	}
+	return st, lines, labels, nil
+}
+
+func (h *Handlers) GetCompanyStatement(c *fiber.Ctx) error {
+	st, lines, labels, err := h.statementData(c)
 	if err != nil {
 		return err
 	}
 	v := statementView(st)
-	lines, err := h.DB.StatementLine.Query().Where(statementline.StatementID(st.ID)).Order(ent.Asc(statementline.FieldUsername), ent.Asc(statementline.FieldFromDate)).All(ctx)
-	if err != nil {
-		return err
-	}
 	v.Lines = make([]StatementLineView, 0, len(lines))
 	for _, l := range lines {
-		v.Lines = append(v.Lines, StatementLineView{
+		lv := StatementLineView{
 			MemberID: l.MemberID, Username: l.Username, TariffName: l.TariffName, From: l.FromDate, To: l.ToDate,
 			Days: l.Days, DaysInPeriod: l.DaysInPeriod, MonthlyPrice: money.ToMajor(l.MonthlyPrice), Amount: money.ToMajor(l.Amount),
-		})
+		}
+		if l.MemberID != nil {
+			lv.Label = labels[*l.MemberID]
+		}
+		v.Lines = append(v.Lines, lv)
 	}
 	return c.JSON(v)
 }

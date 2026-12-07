@@ -1260,6 +1260,7 @@
         "account_badge": "Company",
         "account": "Billing account",
         "account_hint": "This customer is a company's billing account: payments and balance live here, employees and statements are on the company card.",
+        "export_xlsx": "Download Excel",
         "open_card": "Open company card",
         "accrued_forecast": "accrued {{accrued}} · forecast {{forecast}}",
         "active": "Active",

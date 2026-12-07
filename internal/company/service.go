@@ -23,6 +23,9 @@ func New(db *ent.Client, rw *remnawave.Client, loc *time.Location) *Service {
 	return &Service{db: db, rw: rw, loc: loc, now: time.Now}
 }
 
+// Location is the zone whose calendar days bill.
+func (s *Service) Location() *time.Location { return s.loc }
+
 // today is the midnight of the current calendar day.
 func (s *Service) today() time.Time { return calendarDay(s.now(), s.loc) }
 
