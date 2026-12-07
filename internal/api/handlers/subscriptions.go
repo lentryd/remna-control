@@ -261,7 +261,8 @@ func (h *Handlers) QuoteExtend(c *fiber.Ctx) error {
 	}
 	months, _ := strconv.Atoi(c.Query("months", "1"))
 	days, _ := strconv.Atoi(c.Query("days", "0"))
-	q, err := h.Billing.QuoteExtend(c.UserContext(), kind, id, months, days)
+	tariffID, _ := strconv.Atoi(c.Query("tariff_id"))
+	q, err := h.Billing.QuoteExtendOn(c.UserContext(), kind, id, tariffID, months, days)
 	if err != nil {
 		return badRequest(err)
 	}
@@ -270,8 +271,8 @@ func (h *Handlers) QuoteExtend(c *fiber.Ctx) error {
 		periods = append(periods, PeriodView{Months: p.Months, Days: p.Days, Price: money.ToMajor(p.Price)})
 	}
 	return c.JSON(fiber.Map{
-		"customer_id": q.CustomerID,
-		"amount":      money.ToMajor(q.Amount), "from": q.From, "to": q.To,
+		"customer_id": q.CustomerID, "tariff_id": q.TariffID,
+		"amount": money.ToMajor(q.Amount), "from": q.From, "to": q.To,
 		"monthly": money.ToMajor(q.Monthly), "periods": periods, "balance": money.ToMajor(q.Balance),
 	})
 }
@@ -281,6 +282,7 @@ type extendRequest struct {
 	Days      int     `json:"days"`
 	Amount    float64 `json:"amount"`
 	AllowDebt bool    `json:"allow_debt"`
+	TariffID  int     `json:"tariff_id"`
 }
 
 func (h *Handlers) Extend(c *fiber.Ctx) error {
@@ -294,7 +296,7 @@ func (h *Handlers) Extend(c *fiber.Ctx) error {
 	}
 	res, err := h.Billing.Extend(c.UserContext(), billing.ExtendInput{
 		Kind: kind, ID: id, Months: req.Months, Days: req.Days,
-		Amount: money.FromMajor(req.Amount), AllowDebt: req.AllowDebt,
+		Amount: money.FromMajor(req.Amount), AllowDebt: req.AllowDebt, TariffID: req.TariffID,
 	})
 	if err != nil {
 		return badRequest(err)

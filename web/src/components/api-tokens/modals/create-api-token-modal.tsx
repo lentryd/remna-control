@@ -30,7 +30,8 @@ const SUBPAGE_PRESET_KEYS = ['addons:list']
 // the two lists are for notifications (traffic, payment reminders); the
 // rest takes payments: quote and extend items, record payments, provision
 // subscriptions, connect add-ons and change tariffs, and the base currency
-// from the settings (`stats:settings`, read only).
+// from the settings (`stats:settings`, read only). Customers also see and
+// unlink their devices.
 const BOT_PRESET_KEYS = [
     'customers:lookup',
     'customers:get',
@@ -46,6 +47,8 @@ const BOT_PRESET_KEYS = [
     'items:extend',
     'items:tariff_quote',
     'items:tariff',
+    'items:devices',
+    'items:delete_device',
     'tariffs:list',
     'stats:settings'
 ]

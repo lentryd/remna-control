@@ -523,6 +523,8 @@ type commitPaymentRequest struct {
 		Months int     `json:"months"`
 		Days   int     `json:"days"`
 		Amount float64 `json:"amount"`
+		// TariffID renews an expired subscription on that tariff.
+		TariffID int `json:"tariff_id"`
 	} `json:"allocations"`
 }
 
@@ -540,7 +542,7 @@ func (h *Handlers) CommitPayment(c *fiber.Ctx) error {
 		Method: req.Method, Note: req.Note,
 	}
 	for _, a := range req.Allocations {
-		in.Allocations = append(in.Allocations, billing.AllocationInput{Kind: a.Kind, ID: a.ID, Months: a.Months, Days: a.Days, Amount: money.FromMajor(a.Amount)})
+		in.Allocations = append(in.Allocations, billing.AllocationInput{Kind: a.Kind, ID: a.ID, Months: a.Months, Days: a.Days, Amount: money.FromMajor(a.Amount), TariffID: a.TariffID})
 	}
 	res, err := h.Billing.CommitPayment(c.UserContext(), in)
 	if err != nil {

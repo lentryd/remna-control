@@ -32,6 +32,7 @@ const (
 var (
 	ErrInsufficientBalance = apperr.New("billing.insufficient_balance", "insufficient balance")
 	ErrNotLinked           = apperr.New("billing.not_linked", "the subscription isn't linked to a Remnawave user")
+	ErrNotExpired          = apperr.New("billing.not_expired", "only an expired subscription can be renewed on another tariff")
 	ErrUnlimited           = apperr.New("billing.unlimited", "unlimited subscription (expires in 2099); nothing to extend")
 	ErrIncluded            = apperr.New("billing.included", "the add-on comes with the subscription's tariff and is extended with it")
 	usernameRe             = regexp.MustCompile(`^[a-zA-Z0-9_-]{3,36}$`)
@@ -409,6 +410,8 @@ type AllocationInput struct {
 	Months int    `json:"months"`
 	Days   int    `json:"days"`
 	Amount int64  `json:"amount"`
+	// TariffID: see ExtendInput.TariffID.
+	TariffID int
 }
 
 // ExtensionResult is the outcome of one extension.
@@ -493,7 +496,7 @@ func (s *Service) CommitPayment(ctx context.Context, in PaymentInput) (*PaymentR
 			continue
 		}
 		r := s.extend(ctx, ExtendInput{
-			Kind: a.Kind, ID: a.ID, Months: a.Months, Days: a.Days, Amount: a.Amount,
+			Kind: a.Kind, ID: a.ID, Months: a.Months, Days: a.Days, Amount: a.Amount, TariffID: a.TariffID,
 			AllowDebt: true, PaymentID: &p.ID, CustomerID: c.ID,
 		})
 		res.Extensions = append(res.Extensions, r)
@@ -513,6 +516,9 @@ type ExtendInput struct {
 	PaymentID *int
 	// CustomerID, when set, must own the target (guards payment allocations).
 	CustomerID int
+	// TariffID, when set and different, moves an expired subscription to that
+	// tariff as part of the extension.
+	TariffID int
 }
 
 // Extend charges the balance and moves expireAt in Remnawave.
@@ -534,10 +540,17 @@ type ExtendQuote struct {
 	Monthly    int64
 	Periods    []Period
 	Balance    int64
+	// TariffID is the tariff asked about, 0 when none was.
+	TariffID int
 }
 
 // QuoteExtend is the default price of extending a target by months+days.
 func (s *Service) QuoteExtend(ctx context.Context, kind string, id, months, days int) (*ExtendQuote, error) {
+	return s.QuoteExtendOn(ctx, kind, id, 0, months, days)
+}
+
+// QuoteExtendOn is QuoteExtend on another tariff (see ExtendInput.TariffID).
+func (s *Service) QuoteExtendOn(ctx context.Context, kind string, id, tariffID, months, days int) (*ExtendQuote, error) {
 	t, err := s.loadTarget(ctx, kind, id)
 	if err != nil {
 		return nil, err
@@ -549,8 +562,21 @@ func (s *Service) QuoteExtend(ctx context.Context, kind string, id, months, days
 	if Unlimited(t.expireAt) {
 		return nil, ErrUnlimited
 	}
+	tr, err := s.renewalTariff(ctx, t, tariffID)
+	if err != nil {
+		return nil, err
+	}
+	if tr != nil {
+		if t.expireAt == nil || t.expireAt.After(s.now()) {
+			return nil, ErrNotExpired
+		}
+		if t, err = s.onTariff(ctx, id, tr); err != nil {
+			return nil, err
+		}
+	}
 	from := ExtendFrom(s.now(), t.expireAt)
 	return &ExtendQuote{
+		TariffID:   tariffID,
 		CustomerID: t.customerID,
 		Amount:     TermCost(t.monthly, t.periods, months, days),
 		From:       from, To: from.AddDate(0, months, days),
@@ -587,6 +613,10 @@ func (s *Service) extend(ctx context.Context, in ExtendInput) ExtensionResult {
 	if t.included {
 		return fail(ErrIncluded)
 	}
+	tr, err := s.renewalTariff(ctx, t, in.TariffID)
+	if err != nil {
+		return fail(err)
+	}
 	if !in.AllowDebt {
 		bal, err := s.Balance(ctx, t.customerID)
 		if err != nil {
@@ -603,6 +633,9 @@ func (s *Service) extend(ctx context.Context, in ExtendInput) ExtensionResult {
 		return fail(err)
 	}
 	now := s.now()
+	if tr != nil && user.ExpireAt.After(now) {
+		return fail(ErrNotExpired)
+	}
 	from := ExtendFrom(now, &user.ExpireAt)
 	to := from.AddDate(0, in.Months, in.Days)
 	res.From, res.To = &from, &to
@@ -617,7 +650,25 @@ func (s *Service) extend(ctx context.Context, in ExtendInput) ExtensionResult {
 	if user.Status == remnawave.StatusExpired || user.Status == remnawave.StatusDisabled {
 		upd.Status = remnawave.StatusActive
 	}
+	// The new tariff is stored first and put back if the panel refuses.
+	prevTariff := t.tariffID
+	if tr != nil {
+		if err := s.setTariff(ctx, t.id, tr.ID); err != nil {
+			if ledgerID != nil {
+				_ = s.db.LedgerEntry.DeleteOneID(*ledgerID).Exec(context.WithoutCancel(ctx))
+			}
+			return fail(err)
+		}
+		if tr.ManageRw {
+			DesiredParams(tr, tr.TrafficStrategy, &to).Apply(&upd)
+		}
+	}
 	updated, rwErr := s.rw.UpdateUser(ctx, upd)
+	if rwErr != nil && tr != nil {
+		if err := s.setTariff(context.WithoutCancel(ctx), t.id, prevTariff); err != nil {
+			slog.Error("renewal on another tariff: revert", "subscription", t.id, "error", err)
+		}
+	}
 	if rwErr == nil {
 		_ = rwsync.Upsert(ctx, s.db, updated)
 	} else if ledgerID != nil {
@@ -626,6 +677,13 @@ func (s *Service) extend(ctx context.Context, in ExtendInput) ExtensionResult {
 		ledgerID = nil
 	}
 	s.recordExtension(ctx, "extend", t, in.PaymentID, in.Months, in.Days, in.Amount, &from, &to, ledgerID, rwErr)
+	if rwErr == nil && tr != nil {
+		s.afterSwitch(ctx, t.id, tr.ID)
+		// the traffic month below restarts by the new tariff's rules
+		if switched, err := s.onTariff(ctx, t.id, tr); err == nil {
+			t = switched
+		}
+	}
 	if rwErr == nil && t.kind == KindSubscription {
 		s.followSubscription(ctx, t.id, to)
 	}

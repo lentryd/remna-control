@@ -76,6 +76,8 @@ var ScopeCatalog = []ScopeResource{
 		{Key: "items:tariff", Method: "POST", Path: "/api/v1/items/{kind}/{id}/tariff", Description: "Change the tariff", Kind: "write"},
 		{Key: "items:enable", Method: "POST", Path: "/api/v1/items/{kind}/{id}/enable", Description: "Enable in Remnawave", Kind: "write"},
 		{Key: "items:disable", Method: "POST", Path: "/api/v1/items/{kind}/{id}/disable", Description: "Disable in Remnawave", Kind: "write"},
+		{Key: "items:devices", Method: "GET", Path: "/api/v1/items/{kind}/{id}/devices", Description: "HWID devices of a subscription or add-on", Kind: "read"},
+		{Key: "items:delete_device", Method: "POST", Path: "/api/v1/items/{kind}/{id}/devices/delete", Description: "Unlink a device", Kind: "write"},
 	}},
 	{Resource: "tariffs", Endpoints: []ScopeEndpoint{
 		{Key: "tariffs:list", Method: "GET", Path: "/api/v1/tariffs", Description: "List tariffs", Kind: "read"},

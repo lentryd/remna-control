@@ -53,6 +53,9 @@
         "amount_positive": "Amount must be greater than zero",
         "amount_nonzero": "Amount can't be zero",
         "bad_id": "Invalid id",
+        "devices": {
+            "hwid_required": "Choose a device"
+        },
         "bad_request": "Invalid request: {{error}}",
         "bad_date": "Invalid date {{value}}",
         "date_required": "Set a date",
@@ -144,6 +147,7 @@
         },
         "billing": {
             "insufficient_balance": "Insufficient balance",
+            "not_expired": "Only an expired subscription can be renewed on another tariff",
             "not_linked": "The subscription isn't linked to a Remnawave user",
             "unlimited": "Unlimited subscription (expires in 2099) — nothing to extend",
             "included": "The extra comes with the subscription's tariff and is extended with it",
